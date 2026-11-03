@@ -1,5 +1,6 @@
 package agosalert.model;
 
+// eto naman structure or data sets dapat ng weather app
 public class WeatherData {
 private String location;
     private double temperature;

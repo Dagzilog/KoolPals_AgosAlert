@@ -3,6 +3,7 @@ package agosalert.service;
 import agosalert.model.WeatherData;
 import agosalert.repository.WeatherRepository;
 
+// eto naman para dun sa weather api na bulok pero since 15 percent di to gumagana as in yung default na fallback line lang gumagawa
 public class WeatherService {
     private static final String OPENWEATHER_API_KEY = "85f4b96c4618592a16717c61de4e459e";
     private final WeatherRepository weatherRepository;

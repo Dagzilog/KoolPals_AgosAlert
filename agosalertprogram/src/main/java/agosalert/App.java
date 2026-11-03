@@ -1,5 +1,6 @@
 package agosalert;
 
+import agosalert.model.User;
 import agosalert.repository.DatabaseConnector;
 import agosalert.repository.SqlDatabaseConnector;
 import agosalert.repository.UserRepository;
@@ -8,41 +9,62 @@ import agosalert.service.AuthService;
 import agosalert.service.WeatherService;
 import agosalert.ui.DashboardFrame;
 import agosalert.ui.LoginDialog;
+import agosalert.ui.RegisterDialog;
 import agosalert.web.UserWebServer;
 
 import javax.swing.*;
 
 public class App {
     public static void main(String[] args) {
-        // 1. Initialize local database and services
+        // inininstatiate lang yung mga parameters ng database
         DatabaseConnector dbConnector = new SqlDatabaseConnector();
         UserRepository userRepository = new UserRepository(dbConnector);
         AuthService authService = new AuthService(userRepository);
-        WeatherRepository repository = new WeatherRepository();
-        WeatherService service = new WeatherService(repository);
 
-        // 2. Start local web inspector for checking SQLite table via browser
+        
+
+        //local server to para ma check yung db natin may sarili naring port since local lang naman
         try {
             UserWebServer webServer = new UserWebServer(userRepository, 8080);
             webServer.start();
         } catch (Exception e) {
-            System.out.println("Web server startup note: " + e.getMessage());
+            System.out.println("Could not start local web viewer: " + e.getMessage());
         }
 
-        // 3. Launch Swing Login / Register Dialog
-        SwingUtilities.invokeLater(() -> {
+        //authentication lang ng swing to to check if yung parameters nung swing utility mag papassthrough
+        SwingUtilities.invokeLater(() -> runAuthFlow(authService, userRepository));
+    }
+
+    private static void runAuthFlow(AuthService authService, UserRepository userRepository) {
+        boolean authenticated = false;
+        User currentUser = null;
+
+        while (!authenticated) {
             LoginDialog loginDlg = new LoginDialog(null, authService);
             loginDlg.setVisible(true);
 
-            if (loginDlg.isSucceeded()) {
-                DashboardFrame dashboard = new DashboardFrame(service); 
-                dashboard.setVisible(true);
-                JOptionPane.showMessageDialog(null, 
-                    "Welcome to your Weather Dashboard Application!", 
-                    "AgosAlert", JOptionPane.INFORMATION_MESSAGE);
+            if (loginDlg.getLoggedInUser() != null) {
+                currentUser = loginDlg.getLoggedInUser();
+                authenticated = true;
+            } else if (loginDlg.isOpenRegisterRequested()) {
+                RegisterDialog regDlg = new RegisterDialog(null, authService);
+                regDlg.setVisible(true);
+                // loop if di gumana yung request
             } else {
+                System.out.println("Application closed.");
                 System.exit(0);
             }
+        }
+
+        // This just calls the dashboard itself
+        final User finalUser = currentUser;
+        SwingUtilities.invokeLater(() -> {
+            WeatherRepository repository = new WeatherRepository();
+            WeatherService service = new WeatherService(repository);
+            DashboardFrame dashboard = new DashboardFrame(service, finalUser, userRepository);
+            dashboard.setTitle("AgosAlert - Logged in as: " + finalUser.getUsername() + " [" + finalUser.getRole() + "]");
+            dashboard.setVisible(true);
+            System.out.println("Dashboard launched successfully for " + finalUser.getUsername() + " (" + finalUser.getRole() + ")");
         });
     }
 }

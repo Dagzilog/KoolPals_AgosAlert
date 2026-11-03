@@ -1,7 +1,9 @@
 
 package agosalert.ui;
 
+import agosalert.model.User;
 import agosalert.model.WeatherData;
+import agosalert.repository.UserRepository;
 import agosalert.service.WeatherService;
 
 import javax.imageio.ImageIO;
@@ -28,12 +30,16 @@ public class DashboardFrame extends JFrame {
     private JLabel windValLabel;
     private JLabel regionValLabel;
 
+    private User currentUser;
+    private UserRepository userRepository;
     private CompositeMapCanvas mapCanvas;
 
-    public DashboardFrame(WeatherService weatherService) {
+    public DashboardFrame(WeatherService weatherService, User currentUser, UserRepository userRepository) {
         this.weatherService = weatherService;
+        this.currentUser = currentUser;
+        this.userRepository = userRepository;
 
-        setTitle("AgosAlert Weather Dashboard - Malabon");
+        setTitle("AgosAlert Weather Dashboard — " + (currentUser != null ? currentUser.getUsername() : "Guest"));
         setSize(980, 540);
         setMinimumSize(new Dimension(850, 480));
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -43,6 +49,33 @@ public class DashboardFrame extends JFrame {
     }
 
     private void initUI() {
+        JMenuBar menuBar = new JMenuBar();
+        JMenu accountMenu = new JMenu("☰ Menu (" + (currentUser != null ? currentUser.getUsername() : "Guest") + ")");
+        
+        JMenuItem roleInfo = new JMenuItem("Role: " + (currentUser != null ? currentUser.getRole() : "UNKNOWN"));
+        roleInfo.setEnabled(false);
+        accountMenu.add(roleInfo);
+        accountMenu.addSeparator();
+
+        // If user is an ADMIN, add the management option
+        if (currentUser != null && "ADMIN".equalsIgnoreCase(currentUser.getRole())) {
+            JMenuItem manageAccountsItem = new JMenuItem("⚙ Check & Manage Accounts");
+            manageAccountsItem.addActionListener(e -> {
+                AdminAccountsDialog adminDialog = new AdminAccountsDialog(this, userRepository);
+                adminDialog.setVisible(true);
+            });
+            accountMenu.add(manageAccountsItem);
+        }
+
+        JMenuItem logoutItem = new JMenuItem("Log out / Exit");
+        logoutItem.addActionListener(e -> {
+            dispose();
+            System.exit(0);
+        });
+        accountMenu.add(logoutItem);
+
+        menuBar.add(accountMenu);
+        setJMenuBar(menuBar);
         JPanel mainContainer = new JPanel(new GridLayout(1, 2, 15, 15));
         mainContainer.setBackground(new Color(224, 242, 254));
         mainContainer.setBorder(new EmptyBorder(20, 20, 20, 20));

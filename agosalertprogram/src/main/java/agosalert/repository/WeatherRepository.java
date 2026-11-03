@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+// pinaka bulok sa lahat kasi wala panaman tayong api yung api dito di gumagana btw pero atleast nakakapag pass through sya ng img
 public class WeatherRepository {
 
     private static final String API_URL = 
