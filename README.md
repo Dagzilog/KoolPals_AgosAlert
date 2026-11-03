@@ -43,5 +43,8 @@ lastly the ui > will handle the structure or the programs GUI. While the app con
 1. **Progress** :  I was able to program atleast the structure of it but im struggling to configure the api side especially the weather live view
 i dont think open metro is cut into these or maybe im coding wrong in terms of fetching the proper live feed and what data should i implement. 
 lastly i just need to now focus on centering the weather forcast from metro manila to malabon other than that this structure is already finnished interms of 30% level
+ 
+**Log 1.2 04/11/26** I will now push the changes that has been made... added create acc and login acc the only thing to add now is maybe delete acc for admins but yep thats that...
+
 
 major note for this progress - almost all of the data are only precast- or already set soo.... reason: couldnt get a proper api
