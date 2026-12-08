@@ -3,26 +3,51 @@ package agosalert.service;
 import agosalert.model.WeatherData;
 import agosalert.repository.WeatherRepository;
 
-// eto naman para dun sa weather api na bulok pero since 15 percent di to gumagana as in yung default na fallback line lang gumagawa
+import java.io.IOException;
+import java.time.Duration;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+
+/**
+ * Business logic around weather: caches results, and if the network drops it keeps
+ * showing the last good reading (flagged CACHED) instead of fake numbers.
+ */
 public class WeatherService {
-    private static final String OPENWEATHER_API_KEY = "85f4b96c4618592a16717c61de4e459e";
+    private static final Duration CACHE_TTL = Duration.ofMinutes(5);
+
     private final WeatherRepository weatherRepository;
+    private WeatherData lastGood;
+    private long lastFetchNanos;
 
     public WeatherService(WeatherRepository weatherRepository) {
         this.weatherRepository = weatherRepository;
     }
 
-    public String getApiKey() {
-        return OPENWEATHER_API_KEY;
+    public WeatherData getWeatherData() { return getWeatherData(false); }
+
+    /** @param force true = skip the cache (used by the refresh button). Safe to call off the EDT. */
+    public synchronized WeatherData getWeatherData(boolean force) {
+        boolean fresh = lastGood != null
+                && (System.nanoTime() - lastFetchNanos) < CACHE_TTL.toNanos();
+        if (fresh && !force) return lastGood;
+
+        try {
+            WeatherData data = weatherRepository.fetchWeather();
+            lastGood = data;
+            lastFetchNanos = System.nanoTime();
+            return data;
+        } catch (IOException e) {
+            System.err.println("Weather fetch failed: " + e.getMessage());
+            if (lastGood != null) {
+                return lastGood.withStatus(WeatherData.Status.CACHED);
+            }
+            return offline();
+        }
     }
 
-    public WeatherData getWeatherData() {
-        // Fallback / standard weather data for Metro Manila dashboard
-        return new WeatherData("Hulong Duhat(Malabon City), PH", 28.1, "Partly Cloudy", 76, "1.5 km/h");
-    }
-
-    public String getFormattedDashboard() {
-        WeatherData data = getWeatherData();
-        return "Region: " + data.getLocation() + " | Temp: " + data.getTemperature() + "°C | Condition: " + data.getCondition();
+    private WeatherData offline() {
+        return new WeatherData(weatherRepository.getLocation().getDisplayName(), 0, "No connection", 0, "-- km/h")
+                .details(0, -1, true, 0, 0, 0, LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
+                .withStatus(WeatherData.Status.OFFLINE);
     }
 }
