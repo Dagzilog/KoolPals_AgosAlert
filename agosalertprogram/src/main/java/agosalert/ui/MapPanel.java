@@ -1,6 +1,7 @@
 package agosalert.ui;
 
 import agosalert.client.MapsApiClient;
+import agosalert.client.MapsApiClient.LatLng;
 import agosalert.model.Location;
 
 import javax.imageio.ImageIO;
@@ -13,13 +14,13 @@ import java.awt.image.BufferedImage;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.*;
 
 /**
- * Map card centred on ONE fixed location (Brgy. Hulong Duhat, Malabon City).
- * Uses Google Maps (Static Maps API) when GOOGLE_MAPS_API_KEY is set,
- * otherwise falls back to OpenStreetMap tiles so the app never shows a blank map.
+ * Map card centred on Brgy. Hulong Duhat, Malabon City, with Google Static Maps / OSM
+ * and route / reroute path rendering.
  */
 public class MapPanel extends GradientPanel {
 
@@ -39,8 +40,22 @@ public class MapPanel extends GradientPanel {
 
     private record Result(BufferedImage image, String source) {}
 
-    /** Design-only route overlay (sample data). variant: 0 = fastest, 1 = weather-safe, 2 = shortest. */
-    public record RoutePreview(String from, String to, String eta, String distance, int variant) {}
+    public record RoutePreview(
+            String from,
+            String to,
+            String eta,
+            String distance,
+            int variant,
+            boolean weatherSafe,
+            boolean rerouted,
+            List<LatLng> activePath,
+            List<List<LatLng>> altPaths
+    ) {
+        public RoutePreview(String from, String to, String eta, String distance, int variant) {
+            this(from, to, eta, distance, variant, variant == 1, false,
+                    Collections.emptyList(), Collections.emptyList());
+        }
+    }
 
     public MapPanel(Location location) {
         this(location, "Malabon Map - Hulong Duhat");
@@ -52,7 +67,6 @@ public class MapPanel extends GradientPanel {
         this.location = location;
         setBorder(new EmptyBorder(16, 16, 16, 16));
 
-        // same weather gradient as the forecast card, so both halves of the dashboard match
         AppState.addListener((d, theme, alerts) -> setTheme(theme), true);
 
         JLabel title = new JLabel(heading, SwingConstants.CENTER);
@@ -80,7 +94,6 @@ public class MapPanel extends GradientPanel {
         reloadMap();
     }
 
-    /** Show / hide the sample route overlay (null hides it). */
     public void setRoutePreview(RoutePreview preview) {
         this.route = preview;
         canvas.repaint();
@@ -123,7 +136,6 @@ public class MapPanel extends GradientPanel {
         worker.execute();
     }
 
-    // ---------- OpenStreetMap fallback: stitch a 5x5 grid, crop 640x640 exactly centred on the pin ----------
     private BufferedImage osmImage() {
         double lat = location.getLatitude(), lon = location.getLongitude();
         double scale = Math.pow(2, OSM_ZOOM);
@@ -166,7 +178,6 @@ public class MapPanel extends GradientPanel {
         int px = (int) Math.round(wx - startX * TILE), py = (int) Math.round(wy - startY * TILE);
         int x0 = Math.max(0, Math.min(px - CROP / 2, stitched.getWidth() - CROP));
         int y0 = Math.max(0, Math.min(py - CROP / 2, stitched.getHeight() - CROP));
-        // marker stays at the exact image centre because x0/y0 are never clamped for a 5x5 grid
         return stitched.getSubimage(x0, y0, CROP, CROP);
     }
 
@@ -193,7 +204,6 @@ public class MapPanel extends GradientPanel {
         }
     }
 
-    // ---------- drawing ----------
     private class Canvas extends JPanel {
         private BufferedImage image;
         private int alpha = 60;
@@ -225,10 +235,9 @@ public class MapPanel extends GradientPanel {
                 g.setColor(new Color(255, 255, 255, 40));
                 g.fillRect(0, 0, w, h);
                 RoutePreview rp0 = route;
-                if (rp0 != null) {            // keep the route preview visible even without a map image
+                if (rp0 != null) {
                     paintRoute(g, w, h, rp0);
-                    marker(g, w / 2, h / 2, "A", new Color(16, 185, 129));
-                    preview(g, w);
+                    preview(g, w, rp0);
                 } else {
                     g.setColor(new Color(255, 255, 255, 230));
                     g.setFont(new Font("SansSerif", Font.BOLD, 13));
@@ -240,7 +249,6 @@ public class MapPanel extends GradientPanel {
                 return;
             }
 
-            // "cover" scaling: fills the panel without stretching; the pin stays at the centre
             double s = Math.max((double) w / image.getWidth(), (double) h / image.getHeight());
             int dw = (int) Math.round(image.getWidth() * s), dh = (int) Math.round(image.getHeight() * s);
             g.drawImage(image, (w - dw) / 2, (h - dh) / 2, dw, dh, null);
@@ -257,25 +265,21 @@ public class MapPanel extends GradientPanel {
             g.setStroke(new BasicStroke(2.2f));
             g.drawOval(mx - 8, my - 8, 16, 16);
 
-            if (rp != null) {      // route mode: the pin becomes point A, no big label card
-                marker(g, mx, my, "A", new Color(16, 185, 129));
-                preview(g, w);
-            }
-
-            // label card (hidden while a route preview is shown)
-            int bw = 180, bh = 44;
-            int bx = Math.max(8, Math.min(mx + 20, w - bw - 8));
-            int by = Math.max(8, my - bh - 14);
-            if (rp == null) {
-            g.setColor(new Color(15, 23, 42, 230));
-            g.fillRoundRect(bx, by, bw, bh, 12, 12);
-            g.setColor(new Color(56, 189, 248));
-            g.drawRoundRect(bx, by, bw, bh, 12, 12);
-            g.setFont(new Font("SansSerif", Font.BOLD, 11));
-            g.setColor(Color.WHITE);
-            g.drawString(location.getCity().toUpperCase(), bx + 11, by + 18);
-            g.setColor(new Color(250, 204, 21));
-            g.drawString(location.getName().toUpperCase(), bx + 11, by + 34);
+            if (rp != null) {
+                preview(g, w, rp);
+            } else {
+                int bw = 180, bh = 44;
+                int bx = Math.max(8, Math.min(mx + 20, w - bw - 8));
+                int by = Math.max(8, my - bh - 14);
+                g.setColor(new Color(15, 23, 42, 230));
+                g.fillRoundRect(bx, by, bw, bh, 12, 12);
+                g.setColor(new Color(56, 189, 248));
+                g.drawRoundRect(bx, by, bw, bh, 12, 12);
+                g.setFont(new Font("SansSerif", Font.BOLD, 11));
+                g.setColor(Color.WHITE);
+                g.drawString(location.getCity().toUpperCase(), bx + 11, by + 18);
+                g.setColor(new Color(250, 204, 21));
+                g.drawString(location.getName().toUpperCase(), bx + 11, by + 34);
             }
 
             if (source().contains("OpenStreetMap")) {
@@ -291,7 +295,6 @@ public class MapPanel extends GradientPanel {
             g.dispose();
         }
 
-        /** Thin glass outline so the map reads as inset in the gradient card. */
         private void frame(Graphics2D g, int w, int h) {
             g.setClip(null);
             g.setColor(new Color(255, 255, 255, 120));
@@ -299,43 +302,113 @@ public class MapPanel extends GradientPanel {
             g.draw(new RoundRectangle2D.Float(0.75f, 0.75f, w - 1.5f, h - 1.5f, 20, 20));
         }
 
-        // ----- design-only route overlay (no real routing: street-grid shapes drawn over the map) -----
         private final double[][][] SHAPES = {
-                {{.50, .50}, {.50, .36}, {.80, .36}, {.80, .22}},                       // fastest
-                {{.50, .50}, {.34, .50}, {.34, .22}, {.80, .22}},                       // weather-safe
-                {{.50, .50}, {.66, .50}, {.66, .30}, {.80, .30}, {.80, .22}}            // shortest
+                {{.50, .50}, {.50, .36}, {.80, .36}, {.80, .22}},
+                {{.50, .50}, {.34, .50}, {.34, .22}, {.80, .22}},
+                {{.50, .50}, {.66, .50}, {.66, .30}, {.80, .30}, {.80, .22}}
         };
 
+        private Point[] projectGeoPath(List<LatLng> geo, int w, int h) {
+            if (geo == null || geo.size() < 2) return null;
+            double minLat = Double.POSITIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY;
+            double minLon = Double.POSITIVE_INFINITY, maxLon = Double.NEGATIVE_INFINITY;
+            for (LatLng p : geo) {
+                minLat = Math.min(minLat, p.lat());
+                maxLat = Math.max(maxLat, p.lat());
+                minLon = Math.min(minLon, p.lon());
+                maxLon = Math.max(maxLon, p.lon());
+            }
+            double spanLat = Math.max(0.0015, maxLat - minLat);
+            double spanLon = Math.max(0.0015, maxLon - minLon);
+            int padX = Math.max(48, w / 8);
+            int padY = Math.max(54, h / 7);
+            int innerW = Math.max(60, w - padX * 2);
+            int innerH = Math.max(60, h - padY * 2);
+
+            Point[] out = new Point[geo.size()];
+            for (int i = 0; i < geo.size(); i++) {
+                LatLng p = geo.get(i);
+                double nx = (p.lon() - minLon) / spanLon;
+                double ny = 1.0 - (p.lat() - minLat) / spanLat;
+                out[i] = new Point(padX + (int) Math.round(nx * innerW), padY + (int) Math.round(ny * innerH));
+            }
+            return out;
+        }
+
         private void paintRoute(Graphics2D g, int w, int h, RoutePreview r) {
-            for (int v = 0; v < SHAPES.length; v++) {            // alternatives first (thin, dashed)
+            if (r.activePath() != null && r.activePath().size() >= 2) {
+                if (r.altPaths() != null) {
+                    for (List<LatLng> alt : r.altPaths()) {
+                        Point[] aPts = projectGeoPath(alt, w, h);
+                        if (aPts != null && aPts.length >= 2) {
+                            g.setColor(new Color(255, 255, 255, 145));
+                            g.setStroke(new BasicStroke(3.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{8f, 8f}, 0f));
+                            g.draw(polyline(aPts));
+                        }
+                    }
+                }
+                Point[] mainPts = projectGeoPath(r.activePath(), w, h);
+                if (mainPts != null && mainPts.length >= 2) {
+                    Path2D main = polyline(mainPts);
+                    g.setStroke(new BasicStroke(10f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g.setColor(new Color(255, 255, 255, 235));
+                    g.draw(main);
+                    g.setStroke(new BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g.setColor(r.rerouted() ? new Color(249, 115, 22)
+                            : (r.weatherSafe() ? new Color(16, 185, 129) : new Color(37, 99, 235)));
+                    g.draw(main);
+
+                    Point start = mainPts[0];
+                    Point end = mainPts[mainPts.length - 1];
+                    marker(g, start.x, start.y, "A", new Color(16, 185, 129));
+                    marker(g, end.x, end.y, "B", new Color(239, 68, 68));
+
+                    Point mid = mainPts[mainPts.length / 2];
+                    drawEtaChip(g, w, mid.x, mid.y - 34, r.eta() + "  •  " + r.distance());
+                    return;
+                }
+            }
+
+            // Fallback screen-space overlay if offline / no coordinate path available
+            for (int v = 0; v < SHAPES.length; v++) {
                 if (v == r.variant()) continue;
                 g.setColor(new Color(255, 255, 255, 150));
                 g.setStroke(new BasicStroke(4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{9f, 8f}, 0f));
                 g.draw(roundedPath(SHAPES[v], w, h));
             }
-            Path2D main = roundedPath(SHAPES[Math.max(0, Math.min(SHAPES.length - 1, r.variant()))], w, h);
+            int idx = Math.max(0, Math.min(SHAPES.length - 1, r.variant()));
+            Path2D main = roundedPath(SHAPES[idx], w, h);
             g.setStroke(new BasicStroke(11f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.setColor(new Color(255, 255, 255, 235));
             g.draw(main);
             g.setStroke(new BasicStroke(6.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.setColor(r.variant() == 1 ? new Color(16, 185, 129) : new Color(37, 99, 235));
+            g.setColor(r.rerouted() ? new Color(249, 115, 22)
+                    : (r.weatherSafe() ? new Color(16, 185, 129) : new Color(37, 99, 235)));
             g.draw(main);
 
-            double[][] pts = SHAPES[Math.max(0, Math.min(SHAPES.length - 1, r.variant()))];
+            double[][] pts = SHAPES[idx];
+            marker(g, w / 2, h / 2, "A", new Color(16, 185, 129));
             double[] end = pts[pts.length - 1];
             marker(g, (int) (end[0] * w), (int) (end[1] * h), "B", new Color(239, 68, 68));
-
-            // ETA chip on the middle of the route
             double[] mid = pts[pts.length / 2];
-            String t = r.eta() + "  •  " + r.distance();
+            drawEtaChip(g, w, (int) (mid[0] * w), (int) (mid[1] * h) - 34, r.eta() + "  •  " + r.distance());
+        }
+
+        private Path2D polyline(Point[] pts) {
+            Path2D path = new Path2D.Double();
+            path.moveTo(pts[0].x, pts[0].y);
+            for (int i = 1; i < pts.length; i++) path.lineTo(pts[i].x, pts[i].y);
+            return path;
+        }
+
+        private void drawEtaChip(Graphics2D g, int w, int rawX, int y, String t) {
             g.setFont(new Font("SansSerif", Font.BOLD, 12));
             int tw = g.getFontMetrics().stringWidth(t) + 20;
-            int cx = (int) (mid[0] * w) - tw / 2, cy = (int) (mid[1] * h) - 34;
-            cx = Math.max(8, Math.min(cx, w - tw - 8));
+            int cx = Math.max(8, Math.min(rawX - tw / 2, w - tw - 8));
             g.setColor(new Color(15, 23, 42, 235));
-            g.fillRoundRect(cx, cy, tw, 24, 14, 14);
+            g.fillRoundRect(cx, y, tw, 24, 14, 14);
             g.setColor(Color.WHITE);
-            g.drawString(t, cx + 10, cy + 16);
+            g.drawString(t, cx + 10, y + 16);
         }
 
         private Path2D roundedPath(double[][] p, int w, int h) {
@@ -367,13 +440,13 @@ public class MapPanel extends GradientPanel {
             g.drawString(letter, x - g.getFontMetrics().stringWidth(letter) / 2, y + 5);
         }
 
-        private void preview(Graphics2D g, int w) {
-            String t = "ROUTE PREVIEW  •  SAMPLE DATA";
+        private void preview(Graphics2D g, int w, RoutePreview rp) {
+            String t = rp.rerouted() ? "REROUTED PATH" : "ROUTE PREVIEW";
             g.setFont(new Font("SansSerif", Font.BOLD, 10));
             int tw = g.getFontMetrics().stringWidth(t) + 18;
             g.setColor(new Color(15, 23, 42, 215));
             g.fillRoundRect(10, 10, tw, 22, 12, 12);
-            g.setColor(new Color(250, 204, 21));
+            g.setColor(rp.rerouted() ? new Color(251, 146, 60) : new Color(250, 204, 21));
             g.drawString(t, 19, 25);
         }
 
