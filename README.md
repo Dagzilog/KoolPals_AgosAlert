@@ -71,3 +71,5 @@ Previews are in `previews/`.
 - Deleted unused classes `client/WeatherApiClient`, `web/User` (both empty) and `ui/WeatherView`, plus the methods only they used
   (`WeatherService.getFormattedDashboard`, `WeatherRepository.getTodayWeather`, `WeatherData.withLocation`).
 - Removed one unused import / constant, the unused `junit` test dependency, and the committed `target/` folder (Maven regenerates it; keep it out of version control).
+-
+last commit
