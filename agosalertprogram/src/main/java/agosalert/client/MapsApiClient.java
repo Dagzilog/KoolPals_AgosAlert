@@ -17,9 +17,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Google Maps static map + browser links, plus Nominatim geocoding and OSRM street routing/rerouting.
+ * Google Maps Static API client + browser link + Nominatim/OSRM routing helpers.
  */
 public class MapsApiClient {
+
+    private static final String PLACEHOLDER_KEY = "YOUR_API_KEY_HERE";
+
+    // Local Google Maps API key (reset to PLACEHOLDER_KEY before pushing to GitHub)
+    private static final String FALLBACK_API_KEY = "place your api key here";
 
     public record LatLng(double lat, double lon) {}
 
@@ -36,10 +41,14 @@ public class MapsApiClient {
     public static String apiKey() {
         String key = System.getenv("GOOGLE_MAPS_API_KEY");
         if (key == null || key.isBlank()) key = System.getProperty("google.maps.key");
+        if (key == null || key.isBlank()) key = FALLBACK_API_KEY;
         return key == null ? "" : key.trim();
     }
 
-    public static boolean hasApiKey() { return !apiKey().isEmpty(); }
+    public static boolean hasApiKey() {
+        String k = apiKey();
+        return !k.isEmpty() && !PLACEHOLDER_KEY.equals(k);
+    }
 
     public static String staticMapUrl(Location loc, int zoom) {
         String center = String.format(Locale.US, "%.6f,%.6f", loc.getLatitude(), loc.getLongitude());
@@ -58,7 +67,7 @@ public class MapsApiClient {
             c.setRequestProperty("User-Agent", "AgosAlert/1.0");
             if (c.getResponseCode() != 200) {
                 System.err.println("Google Static Maps HTTP " + c.getResponseCode()
-                        + " (is 'Maps Static API' enabled + billing on?)");
+                        + " (check Maps Static API enabled + billing)");
                 return null;
             }
             try (var in = c.getInputStream()) { return ImageIO.read(in); }
@@ -85,7 +94,6 @@ public class MapsApiClient {
         }
     }
 
-    /** Resolves a place name (or "lat,lon") into coordinates, biasing near Metro Manila / Malabon. */
     public static LatLng geocode(String query) {
         if (query == null || query.isBlank()) return null;
         String cleaned = query.trim();
@@ -114,27 +122,21 @@ public class MapsApiClient {
         }
     }
 
-    /**
-     * Fetches street routes from OSRM. When {@code rerouteCount > 0}, nudges an intermediate
-     * waypoint so rerouting produces an updated/detoured path when a road is blocked or flooded.
-     */
     public static List<RouteOption> fetchRoutes(LatLng origin, LatLng dest, String mode,
                                                 boolean avoidFlood, int rerouteCount) throws Exception {
         String profile = switch (mode == null ? "Drive" : mode) {
             case "Walk" -> "foot";
             case "Bike" -> "bike";
-            default -> "driving"; // Drive & Commute use road network
+            default -> "driving";
         };
 
         List<LatLng> coords = new ArrayList<>();
         coords.add(origin);
-
-        // If rerouting or avoiding flood-prone low-lying streets, add a slight lateral detour waypoint
-        if (rerouteCount > 0 || avoidFlood) {
+        if (rerouteCount > 0) {
             double midLat = (origin.lat() + dest.lat()) / 2.0;
             double midLon = (origin.lon() + dest.lon()) / 2.0;
             int sign = (rerouteCount % 2 == 0) ? 1 : -1;
-            double shift = (rerouteCount > 0 ? 0.0045 * (1 + (rerouteCount % 3) * 0.4) : 0.0022) * sign;
+            double shift = 0.0045 * (1 + (rerouteCount % 3) * 0.4) * sign;
             coords.add(new LatLng(midLat + shift * 0.6, midLon - shift));
         }
         coords.add(dest);
@@ -160,11 +162,11 @@ public class MapsApiClient {
             String rJson = routeObjects.get(i);
             double distMeters = extractDouble(rJson, "\"distance\"\\s*:\\s*(\\d+(?:\\.\\d+)?)") instanceof Double d ? d : 0;
             double durSec = extractDouble(rJson, "\"duration\"\\s*:\\s*(\\d+(?:\\.\\d+)?)") instanceof Double s ? s : 0;
-            if ("Commute".equalsIgnoreCase(mode)) durSec *= 1.25; // transit/stop buffer
+            if ("Commute".equalsIgnoreCase(mode)) durSec *= 1.25;
 
             String summary = extractString(rJson, "\"summary\"\\s*:\\s*\"([^\"]*)\"");
             if (summary == null || summary.isBlank()) {
-                summary = avoidFlood || rerouteCount > 0 ? "rerouted street path" : "main road";
+                summary = rerouteCount > 0 ? "rerouted street path" : "main road";
             }
 
             List<LatLng> geometry = parseGeoJsonCoordinates(rJson);
